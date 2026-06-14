@@ -1,0 +1,78 @@
+NAYEPANKH FOUNDATION - VOLUNTEER REGISTRATION SYSTEM
+====================================================
+
+PREREQUISITES:
+- Node.js installed
+- MongoDB installed and running (default: mongodb://localhost:27017)
+
+CREDENTIALS (stored in .env file):
+- MONGO_URI = mongodb://localhost:27017/naye_pankh
+- JWT_SECRET = nayepankh_volunteer_secret_key_2026
+- JWT_EXPIRE = 7d
+- PORT = 5000
+
+DEFAULT ADMIN LOGIN (auto-seeded on first run):
+- Username: admin
+- Password: admin123
+- Email: admin@nayepankh.org
+
+TO CHANGE THE DATABASE URL:
+Open .env file at root and update MONGO_URI to your MongoDB connection string.
+
+STEPS TO RUN THE PROJECT:
+
+1. Install all dependencies (one time):
+   Open terminal in naye-pankh folder and run:
+   npm install
+   cd client && npm install
+   cd ..
+
+2. Start the BACKEND server (Terminal 1):
+   cd naye-pankh
+   npm run dev
+   Server starts on http://localhost:5000
+
+3. Start the FRONTEND app (Terminal 2):
+   cd naye-pankh/client
+   npm run dev
+   App opens on http://localhost:3000
+
+HOW TO USE:
+
+HOME PAGE (http://localhost:3000):
+- Click "Register Now" to sign up as a volunteer
+- Click "Volunteer Login" for volunteer login
+- Click "Admin" for admin login
+
+VOLUNTEER REGISTRATION:
+- Homepage >> Register >> Fill all required fields >> Submit
+- Your Volunteer ID will be generated (e.g., NP00001)
+- Account is pending admin approval
+
+VOLUNTEER LOGIN:
+- Login with your email and password
+- After login you can:
+  >> View dashboard with upcoming events
+  >> Edit your profile
+  >> See registered events and history
+
+ADMIN LOGIN:
+- Go to http://localhost:3000/admin/login
+- Use: admin / admin123
+- After login you can:
+  >> View dashboard statistics and charts
+  >> Manage volunteers (search, filter, approve, reject, delete)
+  >> Create and manage events
+  >> Assign volunteers to events
+  >> Generate PDF and Excel reports
+  >> View monthly registration summary
+
+TO CHANGE A VOLUNTEER'S ROLE TO ADMIN:
+(This is done automatically on first run, but to add more admins:)
+Open MongoDB Compass >> Connect >> naye_pankh database >> admins collection
+>> Add Document >> {"username": "newadmin", "email": "new@admin.org", "password": "<bcrypt hash>", "full_name": "New Admin"}
+
+TROUBLESHOOTING:
+- "ECONNREFUSED" error: Make sure MongoDB is running
+- "Cannot find module" error: Run "npm install" from the naye-pankh root
+- Port already in use: Change PORT in .env file
