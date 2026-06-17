@@ -15,9 +15,10 @@ function Badge({ status }) {
   const map = {
     approved: 'bg-success', pending: 'bg-warning text-dark', rejected: 'bg-danger',
     upcoming: 'bg-primary', completed: 'bg-success', cancelled: 'bg-danger',
-    assigned: 'bg-primary', attended: 'bg-success', absent: 'bg-danger'
+    assigned: 'bg-primary', attended: 'bg-success', absent: 'bg-danger',
+    pending_completion: 'bg-info text-dark'
   }
-  return <span className={`badge ${map[status] || 'bg-secondary'}`}>{status?.charAt(0).toUpperCase() + status?.slice(1)}</span>
+  return <span className={`badge ${map[status] || 'bg-secondary'}`}>{status?.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()) || '-'}</span>
 }
 
 export default function AdminDashboard() {
@@ -35,6 +36,7 @@ export default function AdminDashboard() {
   const [evPage, setEvPage] = useState(1)
   const [evTotal, setEvTotal] = useState(0)
   const [evPages, setEvPages] = useState(0)
+  const [evFilter, setEvFilter] = useState('all')
   const [monthlyData, setMonthlyData] = useState([])
   const [reportData, setReportData] = useState(null)
   const [error, setError] = useState('')
@@ -69,10 +71,13 @@ export default function AdminDashboard() {
     } catch (e) { console.error(e) }
   }
 
-  const loadEvents = async (page = 1) => {
+  const loadEvents = async (page = 1, filter) => {
     setEvPage(page)
+    const f = filter || evFilter
     try {
-      const res = await eventAPI.getAll({ page, limit: 15 })
+      const params = { page, limit: 15 }
+      if (f !== 'all') params.status = f
+      const res = await eventAPI.getAll(params)
       setEvents(res.data.events)
       setEvTotal(res.data.total)
       setEvPages(res.data.pages)
@@ -410,6 +415,22 @@ export default function AdminDashboard() {
               <button className="btn btn-primary btn-sm" onClick={() => openEventModal()}><i className="bi bi-plus-lg"></i> Create Event</button>
             </div>
             <div className="card-body">
+              <ul className="nav nav-tabs mb-3">
+                {[
+                  { key: 'all', label: 'All' },
+                  { key: 'upcoming', label: 'Upcoming' },
+                  { key: 'completed', label: 'Completed' },
+                  { key: 'cancelled', label: 'Cancelled' }
+                ].map(tab => (
+                  <li className="nav-item" key={tab.key}>
+                    <a className={`nav-link ${evFilter === tab.key ? 'active' : ''}`}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => { setEvFilter(tab.key); loadEvents(1, tab.key) }}>
+                      {tab.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
               <div className="table-responsive">
                 <table className="table">
                   <thead><tr><th>ID</th><th>Event Name</th><th>Date</th><th>Location</th><th>Status</th><th>Participants</th><th>Actions</th></tr></thead>
@@ -575,7 +596,7 @@ export default function AdminDashboard() {
             <div className="modal-body">
               {viewingEvent.participants?.length === 0 ? <p className="text-muted">No participants assigned yet</p> : (
                 <table className="table">
-                  <thead><tr><th>Name</th><th>Email</th><th>City</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Name</th><th>Email</th><th>City</th><th>Status</th><th>Evidence</th><th>Action</th></tr></thead>
                   <tbody>
                     {viewingEvent.participants?.map(p => (
                       <tr key={p._id}>
@@ -583,6 +604,34 @@ export default function AdminDashboard() {
                         <td>{p.email}</td>
                         <td>{p.city || '-'}</td>
                         <td><Badge status={p.participation_status} /></td>
+                        <td>
+                          {p.completion_image ? (
+                            <a href={p.completion_image} target="_blank" className="btn btn-sm btn-outline-info"><i className="bi bi-image"></i> View</a>
+                          ) : '-'}
+                          {p.completion_notes && <div className="small text-muted mt-1">{p.completion_notes}</div>}
+                        </td>
+                        <td>
+                          {p.participation_status === 'pending_completion' ? (
+                            <div className="d-flex gap-1">
+                              <button className="btn btn-sm btn-success" onClick={async () => {
+                                try {
+                                  await eventAPI.approveCompletion(viewingEvent._id, p._id, 'approve')
+                                  showAlert('Completion approved')
+                                  viewParticipants(viewingEvent._id)
+                                } catch (e) { showAlert(e.response?.data?.error || 'Failed', 'danger') }
+                              }}><i className="bi bi-check-lg"></i></button>
+                              <button className="btn btn-sm btn-danger" onClick={async () => {
+                                try {
+                                  await eventAPI.approveCompletion(viewingEvent._id, p._id, 'reject')
+                                  showAlert('Completion rejected')
+                                  viewParticipants(viewingEvent._id)
+                                } catch (e) { showAlert(e.response?.data?.error || 'Failed', 'danger') }
+                              }}><i className="bi bi-x-lg"></i></button>
+                            </div>
+                          ) : p.participation_status === 'completed' ? (
+                            <span className="text-success small"><i className="bi bi-check-circle"></i> Approved</span>
+                          ) : '-'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

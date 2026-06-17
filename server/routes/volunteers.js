@@ -177,11 +177,29 @@ router.get('/:id/events', authenticate, async (req, res) => {
       .populate('event')
       .sort({ assigned_at: -1 });
 
-    const events = assignments.map(a => ({
-      ...a.event.toObject(),
-      participation_status: a.status,
-      assigned_at: a.assigned_at
-    }));
+    const events = assignments.map(a => {
+      if (!a.event) {
+        return {
+          _id: a._id,
+          event_name: '[Event Deleted]',
+          event_date: null,
+          location: '',
+          description: '',
+          status: 'deleted',
+          participation_status: a.status,
+          assigned_at: a.assigned_at,
+          completion_image: a.completion_image,
+          completion_notes: a.completion_notes
+        };
+      }
+      return {
+        ...a.event.toObject(),
+        participation_status: a.status,
+        assigned_at: a.assigned_at,
+        completion_image: a.completion_image,
+        completion_notes: a.completion_notes
+      };
+    });
 
     res.json(events);
   } catch (error) {

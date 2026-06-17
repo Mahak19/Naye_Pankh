@@ -52,7 +52,13 @@ export const eventAPI = {
   delete: id => api.delete(`/events/${id}`),
   assign: (id, volunteer_ids) => api.post(`/events/${id}/assign`, { volunteer_ids }),
   updateParticipation: (eventId, volunteerId, status) =>
-    api.patch(`/events/${eventId}/participants/${volunteerId}`, { status })
+    api.patch(`/events/${eventId}/participants/${volunteerId}`, { status }),
+  submitCompletion: (eventId, formData) =>
+    api.post(`/events/${eventId}/submit-completion`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    }),
+  approveCompletion: (eventId, volunteerId, action) =>
+    api.patch(`/events/${eventId}/approve-completion/${volunteerId}`, { action })
 }
 
 export const reportAPI = {

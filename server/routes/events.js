@@ -1,9 +1,31 @@
 const express = require('express');
+const path = require('path');
+const multer = require('multer');
 const Event = require('../models/Event');
 const VolunteerEvent = require('../models/VolunteerEvent');
 const Notification = require('../models/Notification');
 const { authenticate, authorizeAdmin } = require('../middleware/auth');
 const router = express.Router();
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, path.join(__dirname, '..', '..', 'uploads'));
+  },
+  filename: (req, file, cb) => {
+    const unique = Date.now() + '-' + Math.round(Math.random() * 1E9);
+    cb(null, unique + '-' + file.originalname);
+  }
+});
+const upload = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const allowed = /jpeg|jpg|png|gif|webp/;
+    const ext = allowed.test(file.mimetype);
+    if (ext) cb(null, true);
+    else cb(new Error('Only image files (jpeg, png, gif, webp) are allowed'));
+  }
+});
 
 router.get('/', authenticate, async (req, res) => {
   try {
@@ -99,7 +121,9 @@ router.get('/:id', authenticate, async (req, res) => {
       participants: assignments.map(a => ({
         ...a.volunteer.toObject(),
         participation_status: a.status,
-        assigned_at: a.assigned_at
+        assigned_at: a.assigned_at,
+        completion_image: a.completion_image,
+        completion_notes: a.completion_notes
       }))
     });
   } catch (error) {
@@ -130,11 +154,16 @@ router.put('/:id', authenticate, authorizeAdmin, async (req, res) => {
 
 router.delete('/:id', authenticate, authorizeAdmin, async (req, res) => {
   try {
-    const event = await Event.findByIdAndDelete(req.params.id);
+    const event = await Event.findById(req.params.id);
     if (!event) return res.status(404).json({ error: 'Event not found' });
 
-    await VolunteerEvent.deleteMany({ event: req.params.id });
-    res.json({ message: 'Event deleted successfully' });
+    await Event.findByIdAndDelete(req.params.id);
+
+    await VolunteerEvent.updateMany(
+      { event: req.params.id },
+      { status: 'removed' }
+    );
+    res.json({ message: 'Event deleted. Volunteers can still see their assignment history.' });
   } catch (error) {
     console.error('Delete event error:', error);
     res.status(500).json({ error: 'Failed to delete event' });
@@ -176,21 +205,121 @@ router.post('/:id/assign', authenticate, authorizeAdmin, async (req, res) => {
 router.patch('/:eventId/participants/:volunteerId', authenticate, authorizeAdmin, async (req, res) => {
   try {
     const { status } = req.body;
-    if (!['assigned', 'attended', 'absent'].includes(status)) {
+    if (!['assigned', 'attended', 'absent', 'completed'].includes(status)) {
       return res.status(400).json({ error: 'Invalid status' });
     }
 
+    const update = { status };
+    if (status === 'completed') update.completed_at = new Date();
+
     const ve = await VolunteerEvent.findOneAndUpdate(
       { volunteer: req.params.volunteerId, event: req.params.eventId },
-      { status },
+      update,
       { new: true }
     );
     if (!ve) return res.status(404).json({ error: 'Assignment not found' });
+
+    if (status === 'completed') {
+      await Notification.create({
+        volunteer: req.params.volunteerId,
+        title: 'Completion Approved',
+        message: 'Your event completion has been approved by admin.',
+        type: 'event'
+      });
+    }
 
     res.json({ message: 'Participation status updated' });
   } catch (error) {
     console.error('Update participation error:', error);
     res.status(500).json({ error: 'Failed to update status' });
+  }
+});
+
+router.post('/:eventId/submit-completion', authenticate, upload.single('image'), async (req, res) => {
+  try {
+    const { notes } = req.body;
+    const volunteerId = req.user.id;
+
+    const ve = await VolunteerEvent.findOne({
+      volunteer: volunteerId,
+      event: req.params.eventId
+    });
+
+    if (!ve) return res.status(404).json({ error: 'Assignment not found' });
+    if (ve.status !== 'assigned') return res.status(400).json({ error: 'Event is not in assigned status' });
+
+    const update = {
+      status: 'pending_completion',
+      completion_notes: notes || '',
+      completion_image: req.file ? '/uploads/' + req.file.filename : null
+    };
+
+    await VolunteerEvent.findByIdAndUpdate(ve._id, update);
+
+    const event = await Event.findById(req.params.eventId);
+
+    await Notification.create({
+      volunteer: volunteerId,
+      title: 'Completion Submitted',
+      message: `Your completion for "${event.event_name}" has been submitted for admin approval.`,
+      type: 'event'
+    });
+
+    res.json({ message: 'Completion submitted for admin approval', status: 'pending_completion' });
+  } catch (error) {
+    console.error('Submit completion error:', error);
+    res.status(500).json({ error: 'Failed to submit completion' });
+  }
+});
+
+router.patch('/:eventId/approve-completion/:volunteerId', authenticate, authorizeAdmin, async (req, res) => {
+  try {
+    const { action } = req.body;
+    if (!['approve', 'reject'].includes(action)) {
+      return res.status(400).json({ error: 'Action must be "approve" or "reject"' });
+    }
+
+    const ve = await VolunteerEvent.findOne({
+      volunteer: req.params.volunteerId,
+      event: req.params.eventId
+    });
+
+    if (!ve) return res.status(404).json({ error: 'Assignment not found' });
+    if (ve.status !== 'pending_completion') return res.status(400).json({ error: 'No pending completion request' });
+
+    if (action === 'approve') {
+      ve.status = 'completed';
+      ve.completed_at = new Date();
+      await ve.save();
+
+      const event = await Event.findById(req.params.eventId);
+      await Notification.create({
+        volunteer: req.params.volunteerId,
+        title: 'Completion Approved!',
+        message: `Your completion for "${event.event_name}" has been approved. Thank you for your service!`,
+        type: 'event'
+      });
+
+      return res.json({ message: 'Completion approved successfully', status: 'completed' });
+    } else {
+      ve.status = 'assigned';
+      ve.completion_image = null;
+      ve.completion_notes = '';
+      await ve.save();
+
+      const event = await Event.findById(req.params.eventId);
+      await Notification.create({
+        volunteer: req.params.volunteerId,
+        title: 'Completion Rejected',
+        message: `Your completion for "${event.event_name}" was not approved. Please contact admin for details.`,
+        type: 'event'
+      });
+
+      return res.json({ message: 'Completion rejected', status: 'assigned' });
+    }
+  } catch (error) {
+    console.error('Approve completion error:', error);
+    res.status(500).json({ error: 'Failed to process completion' });
   }
 });
 

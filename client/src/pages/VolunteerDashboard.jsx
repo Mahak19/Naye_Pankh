@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { authAPI, volunteerAPI } from '../utils/api'
+import { authAPI, volunteerAPI, eventAPI } from '../utils/api'
 
 function formatDate(d) {
   if (!d) return '-'
@@ -12,9 +12,11 @@ function Badge({ status }) {
   const map = {
     approved: 'bg-success', pending: 'bg-warning text-dark', rejected: 'bg-danger',
     upcoming: 'bg-primary', completed: 'bg-success', cancelled: 'bg-danger',
-    assigned: 'bg-primary', attended: 'bg-success', absent: 'bg-danger'
+    assigned: 'bg-primary', attended: 'bg-success', absent: 'bg-danger',
+    pending_completion: 'bg-info text-dark',
+    removed: 'bg-secondary', deleted: 'bg-secondary'
   }
-  return <span className={`badge ${map[status] || 'bg-secondary'}`}>{status?.charAt(0).toUpperCase() + status?.slice(1)}</span>
+  return <span className={`badge ${map[status] || 'bg-secondary'}`}>{status?.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()) || '-'}</span>
 }
 
 export default function VolunteerDashboard() {
@@ -27,6 +29,10 @@ export default function VolunteerDashboard() {
   const [editing, setEditing] = useState(false)
   const [editForm, setEditForm] = useState({})
   const [error, setError] = useState('')
+  const [completionModal, setCompletionModal] = useState(null)
+  const [completionImage, setCompletionImage] = useState(null)
+  const [completionNotes, setCompletionNotes] = useState('')
+  const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
     if (!isLoggedIn() || user?.role !== 'volunteer') {
@@ -51,7 +57,27 @@ export default function VolunteerDashboard() {
     }
   }
 
-  const upcomingEvents = events.filter(e => e.status === 'upcoming' && e.participation_status === 'assigned')
+  const handleSubmitCompletion = async e => {
+    e.preventDefault()
+    if (!completionModal) return
+    setSubmitting(true)
+    try {
+      const formData = new FormData()
+      if (completionImage) formData.append('image', completionImage)
+      if (completionNotes) formData.append('notes', completionNotes)
+      await eventAPI.submitCompletion(completionModal._id, formData)
+      setCompletionModal(null)
+      setCompletionImage(null)
+      setCompletionNotes('')
+      loadData()
+    } catch (err) {
+      setError(err.response?.data?.error || 'Failed to submit completion')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const upcomingEvents = events.filter(e => e.status === 'upcoming' && (e.participation_status === 'assigned' || e.participation_status === 'pending_completion'))
   const historyEvents = events.filter(e => e.status !== 'upcoming')
 
   const startEdit = () => {
@@ -142,8 +168,19 @@ export default function VolunteerDashboard() {
                     {upcomingEvents.length === 0 ? <p className="text-muted text-center py-3">No upcoming events</p> :
                       upcomingEvents.map(e => (
                         <div key={e._id} className="border-bottom p-3 d-flex justify-content-between align-items-center">
-                          <div><strong>{e.event_name}</strong><br /><small className="text-muted">{formatDate(e.event_date)} | {e.location || 'TBD'}</small></div>
-                          <Badge status={e.participation_status} />
+                          <div>
+                            <strong>{e.event_name}</strong><br />
+                            <small className="text-muted">{formatDate(e.event_date)} | {e.location || 'TBD'}</small>
+                            {e.completion_image && <div className="mt-1"><a href={e.completion_image} target="_blank" className="small text-primary">View uploaded image</a></div>}
+                          </div>
+                          <div className="d-flex align-items-center gap-2">
+                            <Badge status={e.participation_status} />
+                            {e.participation_status === 'assigned' && (
+                              <button className="btn btn-sm btn-success" onClick={() => setCompletionModal(e)}>
+                                <i className="bi bi-check2-square"></i> Submit
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                   </div>
@@ -291,9 +328,23 @@ export default function VolunteerDashboard() {
               <div className="tab-content">
                 <div className="tab-pane fade show active" id="upcomingTab">
                   {upcomingEvents.length === 0 ? <p className="text-muted text-center py-3">No upcoming events</p> :
-                    <table className="table"><thead><tr><th>Event</th><th>Date</th><th>Location</th><th>Status</th></tr></thead>
+                    <table className="table"><thead><tr><th>Event</th><th>Date</th><th>Location</th><th>Status</th><th>Action</th></tr></thead>
                       <tbody>{upcomingEvents.map(e => (
-                        <tr key={e._id}><td>{e.event_name}</td><td>{formatDate(e.event_date)}</td><td>{e.location || '-'}</td><td><Badge status={e.participation_status} /></td></tr>
+                        <tr key={e._id}>
+                          <td>{e.event_name}</td>
+                          <td>{formatDate(e.event_date)}</td>
+                          <td>{e.location || '-'}</td>
+                          <td><Badge status={e.participation_status} /></td>
+                          <td>
+                            {e.participation_status === 'assigned' && (
+                              <button className="btn btn-sm btn-success" onClick={() => setCompletionModal(e)}>
+                                <i className="bi bi-check2-square"></i> Mark Complete
+                              </button>
+                            )}
+                            {e.participation_status === 'pending_completion' && <span className="text-info small">Awaiting approval</span>}
+                            {e.completion_image && <a href={e.completion_image} target="_blank" className="ms-1 small">Image</a>}
+                          </td>
+                        </tr>
                       ))}</tbody></table>}
                 </div>
                 <div className="tab-pane fade" id="historyTab">
@@ -308,6 +359,37 @@ export default function VolunteerDashboard() {
           </div>
         )}
       </div>
+      {/* Completion Modal */}
+      {completionModal && (
+        <div className="modal fade show d-block" tabIndex="-1" style={{ background: 'rgba(0,0,0,0.5)' }}>
+          <div className="modal-dialog"><div className="modal-content">
+            <div className="modal-header">
+              <h5 className="modal-title">Submit Completion</h5>
+              <button type="button" className="btn-close" onClick={() => { setCompletionModal(null); setCompletionImage(null); setCompletionNotes('') }}></button>
+            </div>
+            <form onSubmit={handleSubmitCompletion}>
+              <div className="modal-body">
+                <p><strong>Event:</strong> {completionModal.event_name}</p>
+                <p><strong>Date:</strong> {formatDate(completionModal.event_date)}</p>
+                <div className="mb-3">
+                  <label className="form-label">Upload Image (optional)</label>
+                  <input type="file" className="form-control" accept="image/*" onChange={e => setCompletionImage(e.target.files[0])} />
+                </div>
+                <div className="mb-3">
+                  <label className="form-label">Notes (optional)</label>
+                  <textarea className="form-control" rows="3" value={completionNotes} onChange={e => setCompletionNotes(e.target.value)} placeholder="Describe what you did..."></textarea>
+                </div>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={() => { setCompletionModal(null); setCompletionImage(null); setCompletionNotes('') }}>Cancel</button>
+                <button type="submit" className="btn btn-success" disabled={submitting}>
+                  {submitting ? 'Submitting...' : <><i className="bi bi-check-lg"></i> Submit for Approval</>}
+                </button>
+              </div>
+            </form>
+          </div></div>
+        </div>
+      )}
     </div>
   )
 }
